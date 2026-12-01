@@ -4,52 +4,61 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.example.mtickets.data.AppDatabase
-import com.example.mtickets.data.Categoria
-import com.example.mtickets.data.TicketRepositorio
-import com.example.mtickets.data.Ubicacion
+import com.example.mtickets.network.Red
 import com.example.mtickets.ui.componentes.BarraSuperior
 import com.example.mtickets.ui.componentes.Selector
 import com.example.mtickets.ui.componentes.SelectorFotos
 import com.example.mtickets.ui.theme.MTicketsTheme
-import kotlinx.coroutines.launch
+import com.example.mtickets.viewmodel.CrearTicketViewModel
+import com.example.mtickets.viewmodel.ViewModelFactory
+import com.example.mtickets.viewmodel.validarTicket
 
 class CrearTicketActivity : ComponentActivity() {
+
+    private val vm: CrearTicketViewModel by viewModels { ViewModelFactory(Red.obtener(applicationContext)) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val usuarioId = intent.getIntExtra(EXTRA_USUARIO_ID, -1)
         setContent {
             MTicketsTheme {
                 PantallaCrearTicket(
-                    usuarioId = usuarioId,
-                    onVolver = { finish() }
+                    vm = vm,
+                    onVolver = { finish() },
+                    onSesionVencida = {
+                        vm.cerrarSesion()
+                        finish()
+                    }
                 )
             }
         }
@@ -57,16 +66,9 @@ class CrearTicketActivity : ComponentActivity() {
 }
 
 @Composable
-fun PantallaCrearTicket(usuarioId: Int, onVolver: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val db = remember { AppDatabase.getInstance(context) }
-    val repo = remember { TicketRepositorio(db) }
+fun PantallaCrearTicket(vm: CrearTicketViewModel, onVolver: () -> Unit, onSesionVencida: () -> Unit) {
+    val estado by vm.estado.collectAsState()
 
-    var categorias by remember { mutableStateOf<List<Categoria>>(emptyList()) }
-    var ubicaciones by remember { mutableStateOf<List<Ubicacion>>(emptyList()) }
-
-    // rememberSaveable conserva lo escrito si el teléfono se rota.
     var titulo by rememberSaveable { mutableStateOf("") }
     var descripcion by rememberSaveable { mutableStateOf("") }
     var detalleUbicacion by rememberSaveable { mutableStateOf("") }
@@ -74,13 +76,11 @@ fun PantallaCrearTicket(usuarioId: Int, onVolver: () -> Unit) {
     var ubicacionId by rememberSaveable { mutableStateOf<Int?>(null) }
     var fotos by rememberSaveable { mutableStateOf(listOf<String>()) }
 
-    var enviando by remember { mutableStateOf(false) }
-    var codigoCreado by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) {
-        categorias = db.catalogoDao().listarCategorias()
-        ubicaciones = db.catalogoDao().listarUbicaciones()
+    LaunchedEffect(estado.sesionVencida) {
+        if (estado.sesionVencida) onSesionVencida()
     }
+
+    val catalogosListos = estado.categorias.isNotEmpty() && estado.ubicaciones.isNotEmpty()
 
     Scaffold(
         topBar = { BarraSuperior(titulo = "Nuevo ticket", onVolver = onVolver) }
@@ -94,6 +94,25 @@ fun PantallaCrearTicket(usuarioId: Int, onVolver: () -> Unit) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (estado.cargandoCatalogos) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    Text(
+                        text = "Cargando categorías y ubicaciones… si el servidor estaba inactivo puede tardar hasta un minuto.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            } else if (!catalogosListos) {
+                Text(
+                    text = estado.error.ifBlank { "No se pudieron cargar las categorías y ubicaciones." },
+                    color = MaterialTheme.colorScheme.error
+                )
+                OutlinedButton(onClick = { vm.cargarCatalogos() }) { Text("Reintentar") }
+            }
+
             OutlinedTextField(
                 value = titulo,
                 onValueChange = { titulo = it },
@@ -104,17 +123,16 @@ fun PantallaCrearTicket(usuarioId: Int, onVolver: () -> Unit) {
 
             Selector(
                 etiqueta = "Categoría",
-                opciones = categorias,
-                seleccionado = categorias.find { it.id == categoriaId },
+                opciones = estado.categorias,
+                seleccionado = estado.categorias.find { it.id == categoriaId },
                 texto = { it.nombre },
                 onSeleccion = { categoriaId = it?.id }
             )
 
-            // No se usa GPS: el usuario elige o escribe el lugar donde está el problema.
             Selector(
                 etiqueta = "Ubicación en la escuela",
-                opciones = ubicaciones,
-                seleccionado = ubicaciones.find { it.id == ubicacionId },
+                opciones = estado.ubicaciones,
+                seleccionado = estado.ubicaciones.find { it.id == ubicacionId },
                 texto = { it.nombre },
                 onSeleccion = { ubicacionId = it?.id }
             )
@@ -131,6 +149,7 @@ fun PantallaCrearTicket(usuarioId: Int, onVolver: () -> Unit) {
                 value = descripcion,
                 onValueChange = { descripcion = it },
                 label = { Text("Descripción") },
+                supportingText = { Text("Mínimo 10 caracteres") },
                 minLines = 3,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -151,52 +170,54 @@ fun PantallaCrearTicket(usuarioId: Int, onVolver: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            if (estado.error.isNotBlank() && catalogosListos) {
+                Text(text = estado.error, color = MaterialTheme.colorScheme.error)
+            }
+
+            if (estado.enviando) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    Text(text = "Enviando el reporte y las fotos…", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
             Button(
                 onClick = {
-                    val cat = categoriaId
-                    val ubi = ubicacionId
-                    if (cat != null && ubi != null) {
-                        enviando = true
-                        scope.launch {
-                            codigoCreado = repo.crearTicket(
-                                titulo = titulo.trim(),
-                                descripcion = descripcion.trim(),
-                                categoriaId = cat,
-                                ubicacionId = ubi,
-                                detalleUbicacion = detalleUbicacion.trim(),
-                                solicitanteId = usuarioId,
-                                rutasFotos = fotos
-                            )
-                            enviando = false
-                        }
-                    }
+                    vm.enviar(
+                        titulo = titulo,
+                        descripcion = descripcion,
+                        categoriaId = categoriaId,
+                        ubicacionId = ubicacionId,
+                        detalleUbicacion = detalleUbicacion,
+                        fotos = fotos
+                    )
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !enviando && validarTicket(titulo, descripcion, categoriaId, ubicacionId)
+                enabled = !estado.enviando && catalogosListos &&
+                        validarTicket(titulo, descripcion, categoriaId, ubicacionId)
             ) {
                 Text("Enviar reporte")
             }
         }
     }
 
-    val codigo = codigoCreado
+    val codigo = estado.codigoCreado
     if (codigo != null) {
+        val avisoFotos = if (estado.fotosNoSubidas > 0) {
+            "\n\n${estado.fotosNoSubidas} foto(s) no se pudieron subir. Puedes avisar por un comentario en el ticket."
+        } else ""
         AlertDialog(
             onDismissRequest = {},
             title = { Text("Ticket creado") },
             text = {
-                Text("Tu solicitud quedó registrada con el número $codigo. Puedes revisar su avance en \"Mis solicitudes\".")
+                Text("Tu solicitud quedó registrada con el número $codigo. Puedes revisar su avance en \"Mis solicitudes\".$avisoFotos")
             },
             confirmButton = {
                 TextButton(onClick = onVolver) { Text("Aceptar") }
             }
         )
     }
-}
-
-fun validarTicket(titulo: String, descripcion: String, categoriaId: Int?, ubicacionId: Int?): Boolean {
-    return titulo.trim().length >= 5 &&
-            descripcion.trim().length >= 10 &&
-            categoriaId != null &&
-            ubicacionId != null
 }

@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -23,13 +25,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,19 +39,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.mtickets.data.AppDatabase
 import com.example.mtickets.data.Categoria
-import com.example.mtickets.data.Comentario
 import com.example.mtickets.data.ComentarioVista
 import com.example.mtickets.data.Estado
-import com.example.mtickets.data.Evidencia
 import com.example.mtickets.data.HistorialVista
 import com.example.mtickets.data.Prioridad
 import com.example.mtickets.data.Rol
-import com.example.mtickets.data.TicketRepositorio
 import com.example.mtickets.data.TicketVista
 import com.example.mtickets.data.TipoEvidencia
 import com.example.mtickets.data.Usuario
+import com.example.mtickets.network.Red
 import com.example.mtickets.ui.componentes.BarraSuperior
 import com.example.mtickets.ui.componentes.EstadoChip
 import com.example.mtickets.ui.componentes.FilaDato
@@ -59,20 +58,27 @@ import com.example.mtickets.ui.componentes.Selector
 import com.example.mtickets.ui.componentes.SelectorFotos
 import com.example.mtickets.ui.componentes.formatearFecha
 import com.example.mtickets.ui.theme.MTicketsTheme
-import kotlinx.coroutines.launch
+import com.example.mtickets.viewmodel.DetalleViewModel
+import com.example.mtickets.viewmodel.ViewModelFactory
 
 class DetalleTicketActivity : ComponentActivity() {
+
+    private val vm: DetalleViewModel by viewModels {
+        ViewModelFactory(Red.obtener(applicationContext), intent.getIntExtra(EXTRA_TICKET_ID, -1))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val ticketId = intent.getIntExtra(EXTRA_TICKET_ID, -1)
-        val usuarioId = intent.getIntExtra(EXTRA_USUARIO_ID, -1)
         setContent {
             MTicketsTheme {
                 PantallaDetalle(
-                    ticketId = ticketId,
-                    usuarioId = usuarioId,
-                    onVolver = { finish() }
+                    vm = vm,
+                    onVolver = { finish() },
+                    onSesionVencida = {
+                        vm.cerrarSesion()
+                        finish()
+                    }
                 )
             }
         }
@@ -80,51 +86,59 @@ class DetalleTicketActivity : ComponentActivity() {
 }
 
 @Composable
-fun PantallaDetalle(ticketId: Int, usuarioId: Int, onVolver: () -> Unit) {
+fun PantallaDetalle(vm: DetalleViewModel, onVolver: () -> Unit, onSesionVencida: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val db = remember { AppDatabase.getInstance(context) }
-    val repo = remember { TicketRepositorio(db) }
+    val estado by vm.estado.collectAsState()
 
-    var recarga by remember { mutableIntStateOf(0) }
-
-    var usuario by remember { mutableStateOf<Usuario?>(null) }
-    var ticket by remember { mutableStateOf<TicketVista?>(null) }
-    var comentarios by remember { mutableStateOf<List<ComentarioVista>>(emptyList()) }
-    var historial by remember { mutableStateOf<List<HistorialVista>>(emptyList()) }
-    var evidencias by remember { mutableStateOf<List<Evidencia>>(emptyList()) }
-    var categorias by remember { mutableStateOf<List<Categoria>>(emptyList()) }
-    var responsables by remember { mutableStateOf<List<Usuario>>(emptyList()) }
-    var cargado by remember { mutableStateOf(false) }
-
-    LaunchedEffect(recarga) {
-        val dao = db.ticketDao()
-        usuario = db.usuarioDao().buscarPorId(usuarioId)
-        ticket = dao.buscarVista(ticketId)
-        comentarios = dao.listarComentarios(ticketId)
-        historial = dao.listarHistorial(ticketId)
-        evidencias = dao.listarEvidencias(ticketId)
-        categorias = db.catalogoDao().listarCategorias()
-        responsables = db.usuarioDao().listarResponsables()
-        cargado = true
+    LaunchedEffect(estado.sesionVencida) {
+        if (estado.sesionVencida) onSesionVencida()
     }
 
-    val t = ticket
-    val u = usuario
+    LaunchedEffect(estado.mensaje) {
+        val mensaje = estado.mensaje
+        if (mensaje != null) {
+            Toast.makeText(context, mensaje, Toast.LENGTH_LONG).show()
+            vm.mensajeMostrado()
+        }
+    }
+
+    val detalle = estado.detalle
+    val usuario = estado.usuario
 
     Scaffold(
-        topBar = { BarraSuperior(titulo = t?.codigo ?: "Ticket", onVolver = onVolver) }
+        topBar = { BarraSuperior(titulo = detalle?.ticket?.codigo ?: "Ticket", onVolver = onVolver) }
     ) { innerPadding ->
-        if (t == null || u == null) {
+        if (detalle == null || usuario == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
+                    .padding(innerPadding)
+                    .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (cargado) Text("No se encontró el ticket") else CircularProgressIndicator()
+                when {
+                    estado.cargando -> Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator()
+                        Text(
+                            text = "Cargando… si el servidor estaba inactivo puede tardar hasta un minuto.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    else -> Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(text = estado.error.ifBlank { "No se encontró el ticket" })
+                        OutlinedButton(onClick = { vm.cargar() }) { Text("Reintentar") }
+                    }
+                }
             }
         } else {
+            val t = detalle.ticket
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -138,45 +152,54 @@ fun PantallaDetalle(ticketId: Int, usuarioId: Int, onVolver: () -> Unit) {
 
                 GaleriaEvidencias(
                     titulo = "Fotografías del problema",
-                    rutas = evidencias.filter { it.tipo == TipoEvidencia.PROBLEMA }.map { it.ruta }
+                    rutas = estado.rutasFotos(TipoEvidencia.PROBLEMA)
                 )
                 GaleriaEvidencias(
                     titulo = "Evidencia de la solución",
-                    rutas = evidencias.filter { it.tipo == TipoEvidencia.SOLUCION }.map { it.ruta }
+                    rutas = estado.rutasFotos(TipoEvidencia.SOLUCION)
                 )
 
-                when (u.rol) {
+                when (usuario.rol) {
                     Rol.ADMINISTRADOR -> PanelAdministrador(
                         ticket = t,
-                        adminId = u.id,
-                        categorias = categorias,
-                        responsables = responsables,
-                        repo = repo,
-                        onActualizado = { recarga++ }
+                        categorias = estado.categorias,
+                        responsables = estado.responsables,
+                        ocupado = estado.ocupado,
+                        onGuardar = { categoriaId, prioridad, responsableId, nuevoEstado ->
+                            vm.gestionar(categoriaId, prioridad, responsableId, nuevoEstado)
+                        },
+                        onCerrar = { categoriaId, prioridad, responsableId ->
+                            vm.cerrar(categoriaId, prioridad, responsableId)
+                        },
+                        onCancelar = { vm.cancelar(it) }
                     )
 
                     Rol.RESPONSABLE -> PanelResponsable(
                         ticket = t,
-                        usuarioId = u.id,
-                        repo = repo,
-                        onActualizado = { recarga++ }
+                        ocupado = estado.ocupado,
+                        onIniciar = { vm.iniciar() },
+                        onMateriales = { vm.solicitarMateriales(it) },
+                        onSolucionar = { acciones, fotos -> vm.solucionar(acciones, fotos) },
+                        onDevolver = { vm.devolver(it) }
                     )
 
-                    Rol.SOLICITANTE -> {}
+                    Rol.SOLICITANTE -> PanelSolicitante(
+                        ticket = t,
+                        ocupado = estado.ocupado,
+                        onCancelar = { vm.cancelar(it) },
+                        onConfirmar = { vm.confirmar() },
+                        onRechazar = { vm.rechazar(it) }
+                    )
                 }
 
-                SeccionHistorial(historial)
+                SeccionHistorial(detalle.historial)
 
                 val cerrado = t.estado == Estado.CERRADO || t.estado == Estado.CANCELADO
                 SeccionComentarios(
-                    comentarios = comentarios,
+                    comentarios = detalle.comentarios,
                     habilitado = !cerrado,
-                    onEnviar = { texto ->
-                        scope.launch {
-                            repo.agregarComentario(t.id, u.id, texto)
-                            recarga++
-                        }
-                    }
+                    ocupado = estado.ocupado,
+                    onEnviar = { vm.comentar(it) }
                 )
             }
         }
@@ -249,6 +272,7 @@ fun SeccionHistorial(historial: List<HistorialVista>) {
 fun SeccionComentarios(
     comentarios: List<ComentarioVista>,
     habilitado: Boolean,
+    ocupado: Boolean,
     onEnviar: (String) -> Unit
 ) {
     var texto by rememberSaveable { mutableStateOf("") }
@@ -282,7 +306,7 @@ fun SeccionComentarios(
                     onEnviar(texto.trim())
                     texto = ""
                 },
-                enabled = texto.isNotBlank(),
+                enabled = texto.isNotBlank() && !ocupado,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Enviar comentario")
@@ -297,21 +321,57 @@ fun SeccionComentarios(
 }
 
 @Composable
+fun DialogoMotivo(
+    titulo: String,
+    etiqueta: String,
+    textoConfirmar: String,
+    onConfirmar: (String) -> Unit,
+    onCerrar: () -> Unit
+) {
+    var motivo by rememberSaveable { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onCerrar,
+        title = { Text(titulo) },
+        text = {
+            OutlinedTextField(
+                value = motivo,
+                onValueChange = { motivo = it.take(1000) },
+                label = { Text(etiqueta) },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = motivo.isNotBlank(),
+                onClick = {
+                    onConfirmar(motivo.trim())
+                    onCerrar()
+                }
+            ) { Text(textoConfirmar) }
+        },
+        dismissButton = {
+            TextButton(onClick = onCerrar) { Text("Volver") }
+        }
+    )
+}
+
+@Composable
 fun PanelAdministrador(
     ticket: TicketVista,
-    adminId: Int,
     categorias: List<Categoria>,
     responsables: List<Usuario>,
-    repo: TicketRepositorio,
-    onActualizado: () -> Unit
+    ocupado: Boolean,
+    onGuardar: (categoriaId: Int, prioridad: Prioridad?, responsableId: Int?, estado: Estado) -> Unit,
+    onCerrar: (categoriaId: Int, prioridad: Prioridad?, responsableId: Int?) -> Unit,
+    onCancelar: (String) -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
     var categoria by remember(ticket, categorias) { mutableStateOf(categorias.find { it.id == ticket.categoriaId }) }
     var prioridad by remember(ticket) { mutableStateOf(ticket.prioridad) }
     var responsable by remember(ticket, responsables) { mutableStateOf(responsables.find { it.id == ticket.responsableId }) }
     var estado by remember(ticket) { mutableStateOf(ticket.estado) }
+    var pidiendoMotivo by remember { mutableStateOf(false) }
 
     val bloqueado = ticket.estado == Estado.CERRADO || ticket.estado == Estado.CANCELADO
 
@@ -319,6 +379,8 @@ fun PanelAdministrador(
         if (bloqueado) {
             Text("Este ticket está ${ticket.estado.etiqueta.lowercase()} y ya no admite cambios.")
         } else {
+            val categoriaId = categoria?.id ?: ticket.categoriaId
+
             Selector(
                 etiqueta = "Categoría (confirmar)",
                 opciones = categorias,
@@ -344,27 +406,15 @@ fun PanelAdministrador(
             )
             Selector(
                 etiqueta = "Estado",
-                opciones = Estado.entries,
+                opciones = Estado.entries.filter { it != Estado.CANCELADO },
                 seleccionado = estado,
                 texto = { it.etiqueta },
                 onSeleccion = { if (it != null) estado = it }
             )
 
             Button(
-                onClick = {
-                    scope.launch {
-                        val error = repo.guardarGestion(
-                            ticketId = ticket.id,
-                            actorId = adminId,
-                            categoriaId = categoria?.id ?: ticket.categoriaId,
-                            prioridad = prioridad,
-                            responsableId = responsable?.id,
-                            estadoDeseado = estado
-                        )
-                        Toast.makeText(context, error ?: "Cambios guardados", Toast.LENGTH_LONG).show()
-                        if (error == null) onActualizado()
-                    }
-                },
+                onClick = { onGuardar(categoriaId, prioridad, responsable?.id, estado) },
+                enabled = !ocupado,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Guardar cambios")
@@ -372,57 +422,66 @@ fun PanelAdministrador(
 
             if (ticket.estado == Estado.SOLUCIONADO) {
                 OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            val error = repo.guardarGestion(
-                                ticketId = ticket.id,
-                                actorId = adminId,
-                                categoriaId = categoria?.id ?: ticket.categoriaId,
-                                prioridad = prioridad,
-                                responsableId = responsable?.id,
-                                estadoDeseado = Estado.CERRADO
-                            )
-                            Toast.makeText(context, error ?: "Ticket cerrado", Toast.LENGTH_LONG).show()
-                            if (error == null) onActualizado()
-                        }
-                    },
+                    onClick = { onCerrar(categoriaId, prioridad, responsable?.id) },
+                    enabled = !ocupado,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Confirmar solución y cerrar ticket")
                 }
             }
+
+            TextButton(
+                onClick = { pidiendoMotivo = true },
+                enabled = !ocupado,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Cancelar ticket", color = MaterialTheme.colorScheme.error)
+            }
         }
+    }
+
+    if (pidiendoMotivo) {
+        DialogoMotivo(
+            titulo = "Cancelar ticket",
+            etiqueta = "Motivo de la cancelación",
+            textoConfirmar = "Cancelar ticket",
+            onConfirmar = onCancelar,
+            onCerrar = { pidiendoMotivo = false }
+        )
     }
 }
 
 @Composable
 fun PanelResponsable(
     ticket: TicketVista,
-    usuarioId: Int,
-    repo: TicketRepositorio,
-    onActualizado: () -> Unit
+    ocupado: Boolean,
+    onIniciar: () -> Unit,
+    onMateriales: (String) -> Unit,
+    onSolucionar: (acciones: String, fotos: List<String>) -> Unit,
+    onDevolver: (String) -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
     var materiales by rememberSaveable { mutableStateOf("") }
     var acciones by rememberSaveable { mutableStateOf("") }
     var fotos by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var devolviendo by remember { mutableStateOf(false) }
 
     SeccionCard(titulo = "Trabajo del responsable") {
         when (ticket.estado) {
             Estado.ASIGNADO -> {
                 Text("Cuando comiences a trabajar en este problema, cambia el estado a \"En proceso\".")
                 Button(
-                    onClick = {
-                        scope.launch {
-                            repo.cambiarEstado(ticket.id, usuarioId, Estado.EN_PROCESO)
-                            onActualizado()
-                        }
-                    },
+                    onClick = onIniciar,
+                    enabled = !ocupado,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Iniciar trabajo (En proceso)")
+                }
+                TextButton(
+                    onClick = { devolviendo = true },
+                    enabled = !ocupado,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Devolver al administrador")
                 }
             }
 
@@ -435,14 +494,10 @@ fun PanelResponsable(
                 )
                 OutlinedButton(
                     onClick = {
-                        scope.launch {
-                            repo.solicitarMateriales(ticket.id, usuarioId, materiales.trim())
-                            materiales = ""
-                            Toast.makeText(context, "Solicitud registrada", Toast.LENGTH_SHORT).show()
-                            onActualizado()
-                        }
+                        onMateriales(materiales.trim())
+                        materiales = ""
                     },
-                    enabled = materiales.isNotBlank(),
+                    enabled = materiales.isNotBlank() && !ocupado,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Informar que necesito materiales")
@@ -462,28 +517,108 @@ fun PanelResponsable(
                 )
                 Button(
                     onClick = {
-                        scope.launch {
-                            repo.marcarSolucionado(ticket.id, usuarioId, acciones.trim(), fotos)
-                            acciones = ""
-                            fotos = emptyList()
-                            Toast.makeText(context, "Ticket marcado como solucionado", Toast.LENGTH_SHORT).show()
-                            onActualizado()
-                        }
+                        onSolucionar(acciones.trim(), fotos)
+                        acciones = ""
+                        fotos = emptyList()
                     },
-                    enabled = acciones.isNotBlank(),
+                    enabled = acciones.isNotBlank() && !ocupado,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Marcar como solucionado")
                 }
+
+                TextButton(
+                    onClick = { devolviendo = true },
+                    enabled = !ocupado,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Devolver al administrador")
+                }
             }
 
             Estado.SOLUCIONADO -> {
-                Text("Marcaste este ticket como solucionado. Queda pendiente la revisión y el cierre por parte del administrador.")
+                Text("Marcaste este ticket como solucionado. Queda pendiente la confirmación del solicitante o el cierre por parte del administrador.")
             }
 
             else -> {
                 Text("Este ticket está ${ticket.estado.etiqueta.lowercase()}.")
             }
         }
+    }
+
+    if (devolviendo) {
+        DialogoMotivo(
+            titulo = "Devolver ticket",
+            etiqueta = "Motivo de la devolución",
+            textoConfirmar = "Devolver",
+            onConfirmar = onDevolver,
+            onCerrar = { devolviendo = false }
+        )
+    }
+}
+
+@Composable
+fun PanelSolicitante(
+    ticket: TicketVista,
+    ocupado: Boolean,
+    onCancelar: (String) -> Unit,
+    onConfirmar: () -> Unit,
+    onRechazar: (String) -> Unit
+) {
+    var cancelando by remember { mutableStateOf(false) }
+    var rechazando by remember { mutableStateOf(false) }
+
+    val puedeCancelar = ticket.estado == Estado.PENDIENTE || ticket.estado == Estado.REVISADO
+    val puedeResponder = ticket.estado == Estado.SOLUCIONADO
+    if (!puedeCancelar && !puedeResponder) return
+
+    SeccionCard(titulo = "Tu solicitud") {
+        if (puedeCancelar) {
+            Text("Mientras no esté asignada puedes cancelar la solicitud.")
+            OutlinedButton(
+                onClick = { cancelando = true },
+                enabled = !ocupado,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Cancelar solicitud", color = MaterialTheme.colorScheme.error)
+            }
+        }
+
+        if (puedeResponder) {
+            Text("El responsable indicó que el problema quedó solucionado. ¿Estás de acuerdo?")
+            Button(
+                onClick = onConfirmar,
+                enabled = !ocupado,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Confirmar solución")
+            }
+            OutlinedButton(
+                onClick = { rechazando = true },
+                enabled = !ocupado,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Rechazar solución")
+            }
+        }
+    }
+
+    if (cancelando) {
+        DialogoMotivo(
+            titulo = "Cancelar solicitud",
+            etiqueta = "Motivo de la cancelación",
+            textoConfirmar = "Cancelar solicitud",
+            onConfirmar = onCancelar,
+            onCerrar = { cancelando = false }
+        )
+    }
+    if (rechazando) {
+        DialogoMotivo(
+            titulo = "Rechazar solución",
+            etiqueta = "¿Qué sigue sin funcionar?",
+            textoConfirmar = "Rechazar",
+            onConfirmar = onRechazar,
+            onCerrar = { rechazando = false }
+        )
     }
 }

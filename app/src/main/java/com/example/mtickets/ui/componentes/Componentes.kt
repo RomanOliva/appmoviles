@@ -43,15 +43,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Convierte una fecha en milisegundos a texto legible (ej: 05-10-2026 14:30).
 fun formatearFecha(milisegundos: Long?): String {
     if (milisegundos == null) return "—"
     val formato = SimpleDateFormat("dd-MM-yyyy HH:mm", Locale.forLanguageTag("es-CL"))
     return formato.format(Date(milisegundos))
 }
 
-// Barra superior reutilizable (igual al ejemplo TopAppBar del profesor).
-// Si se entrega onVolver, aparece la flecha para regresar.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BarraSuperior(
@@ -87,8 +84,6 @@ fun BarraSuperior(
     )
 }
 
-// Lista desplegable (botón + DropdownMenu, como "MenuComunas" del ejemplo de formularios).
-// Si se entrega textoVacio, se agrega una opción para dejar el campo sin selección (null).
 @Composable
 fun <T> Selector(
     etiqueta: String,
@@ -147,7 +142,6 @@ fun <T> Selector(
     }
 }
 
-// Etiqueta de color con el estado del ticket.
 @Composable
 fun EstadoChip(estado: Estado) {
     val (fondo, letra) = when (estado) {
@@ -173,7 +167,6 @@ fun EstadoChip(estado: Estado) {
     }
 }
 
-// Tarjeta con el resumen de un ticket (se usa en las listas).
 @Composable
 fun TarjetaTicket(ticket: TicketVista, onClick: () -> Unit) {
     Card(
@@ -223,7 +216,6 @@ fun TarjetaTicket(ticket: TicketVista, onClick: () -> Unit) {
     }
 }
 
-// Tarjeta con título, usada para agrupar secciones en la pantalla de detalle.
 @Composable
 fun SeccionCard(titulo: String, contenido: @Composable ColumnScope.() -> Unit) {
     Card(
@@ -244,7 +236,6 @@ fun SeccionCard(titulo: String, contenido: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-// Fila "Etiqueta: valor".
 @Composable
 fun FilaDato(etiqueta: String, valor: String) {
     Row(modifier = Modifier.fillMaxWidth()) {

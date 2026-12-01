@@ -76,7 +76,7 @@ fun copiarDeGaleria(context: Context, origen: Uri): String? {
     }
 }
 
-fun cargarBitmap(ruta: String, maxLado: Int = 900): ImageBitmap? {
+fun decodificarBitmap(ruta: String, maxLado: Int = 900): Bitmap? {
     return try {
         val limites = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(ruta, limites)
@@ -102,9 +102,24 @@ fun cargarBitmap(ruta: String, maxLado: Int = 900): ImageBitmap? {
             val matriz = Matrix().apply { postRotate(grados) }
             bitmap = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matriz, true)
         }
-        bitmap.asImageBitmap()
+        bitmap
     } catch (e: Exception) {
         null
+    }
+}
+
+fun cargarBitmap(ruta: String, maxLado: Int = 900): ImageBitmap? =
+    decodificarBitmap(ruta, maxLado)?.asImageBitmap()
+
+fun optimizarFoto(ruta: String, maxLado: Int = 1600): Boolean {
+    return try {
+        val bitmap = decodificarBitmap(ruta, maxLado) ?: return false
+        File(ruta).outputStream().use { salida ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, salida)
+        }
+        true
+    } catch (e: Exception) {
+        false
     }
 }
 
@@ -193,7 +208,12 @@ fun SelectorFotos(
     val camara = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { exito ->
         val ruta = pendiente
         if (ruta != null) {
-            if (exito) onCambio(rutas + ruta) else File(ruta).delete()
+            if (exito && optimizarFoto(ruta)) {
+                onCambio(rutas + ruta)
+            } else {
+                File(ruta).delete()
+                if (exito) Toast.makeText(context, "No se pudo leer la foto", Toast.LENGTH_SHORT).show()
+            }
         }
         pendiente = null
     }
@@ -201,9 +221,10 @@ fun SelectorFotos(
     val galeria = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             val ruta = copiarDeGaleria(context, uri)
-            if (ruta != null) {
+            if (ruta != null && optimizarFoto(ruta)) {
                 onCambio(rutas + ruta)
             } else {
+                if (ruta != null) File(ruta).delete()
                 Toast.makeText(context, "No se pudo cargar la imagen", Toast.LENGTH_SHORT).show()
             }
         }

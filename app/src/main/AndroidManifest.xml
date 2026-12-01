@@ -21,6 +21,8 @@
         <activity android:name=".ListaTicketsActivity" />
         <activity android:name=".CrearTicketActivity" />
         <activity android:name=".DetalleTicketActivity" />
+        <activity android:name=".CatalogosActivity" />
+        <activity android:name=".ClimaActivity" />
 
         <activity
             android:name=".MainActivity"
